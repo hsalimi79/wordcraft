@@ -2,14 +2,7 @@ use super::*;
 
 fn window(ppp: f32) -> H {
     let app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Drawing cursor test")), Default::default());
-    let mut h = crate::test_harness::builder().with_size(vec2(1440.0, 900.0)).with_pixels_per_point(ppp).build_ui_state(
-        |ui, app: &mut WordApp| {
-            let ctx = ui.ctx().clone();
-            app.logic(&ctx);
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = crate::test_harness::builder().with_size(vec2(1440.0, 900.0)).with_pixels_per_point(ppp).build_eframe(|_| app);
     steps(&mut h, 6);
     h
 }
@@ -196,4 +189,38 @@ fn custom_cursor_keeps_the_drawing_hotspot_and_stroke_eraser_working() {
     assert!(wordcraft_engine::cmd::draw::strokes_in_drawing_order(&mut h.state_mut().session).is_empty());
     h.state_mut().run("edit.undo", json!({})).unwrap();
     assert_eq!(wordcraft_engine::cmd::draw::strokes_in_drawing_order(&mut h.state_mut().session).len(), 1);
+}
+
+#[test]
+fn translucent_cursor_does_not_double_paint_an_active_stroke() {
+    for command in ["draw.pencil", "draw.highlighter"] {
+        let mut h = window(1.0);
+        h.state_mut().run(command, json!({"color": "CC2244", "width": 8.0})).unwrap();
+        let at = hover_page(&mut h);
+        let layers = |h: &H| {
+            h.output()
+                .shapes
+                .iter()
+                .filter(|shape| matches!(&shape.shape, egui::Shape::Circle(c) if c.center.distance(at) < 0.1 && c.fill.a() > 0 && c.fill.a() < 255))
+                .count()
+        };
+        let hovering = layers(&h);
+        assert!(hovering > 0, "hovering shows the translucent ink colour");
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.app_frame();
+        steps(&mut h, 2);
+        assert!(h.state().canvas.ink.is_some(), "the press has started a stroke");
+        assert_eq!(layers(&h), hovering, "{command} must not add another translucent fill while drawing");
+        assert!(
+            h.output().shapes.iter().any(|shape| match &shape.shape {
+                egui::Shape::Circle(c) => c.center.distance(at) < 0.1 && c.stroke.width > 0.0 && c.fill == Color32::TRANSPARENT,
+                egui::Shape::Rect(r) => r.rect.contains(at) && r.stroke.width > 0.0 && r.fill == Color32::TRANSPARENT,
+                _ => false,
+            }),
+            "the outline remains visible while drawing"
+        );
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.app_frame();
+        assert!(h.state().canvas.ink.is_none());
+    }
 }

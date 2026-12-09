@@ -51,7 +51,11 @@ pub(super) fn paint(app: &WordApp, body: &PageBody<'_>, draw: &Draw<'_>, cx: &To
             for (width, color) in [(2.0, Color32::WHITE), (0.75, Color32::BLACK)] {
                 draw.stroke(&outline, DataWidth::points(width), DataColor::new(color));
             }
-            draw.data_fill(&PaintShape::Circle(at, radius), DataColor::new(color));
+            // The active stroke already paints its ink at the hotspot. Keep its outline
+            // without compositing a second translucent fill over the pencil/highlighter.
+            if app.canvas.ink.is_none() {
+                draw.data_fill(&PaintShape::Circle(at, radius), DataColor::new(color));
+            }
         }
         DrawMode::Eraser => {
             // This deletes whole strokes, so a disk would suggest a false erase radius.
